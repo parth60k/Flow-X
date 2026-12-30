@@ -1,0 +1,46 @@
+{
+  "name": "Sample Portable Pipeline",
+  "meta": {
+    "n8nVersion": "1.80.0"
+  },
+  "nodes": [
+    {
+      "id": "node-read-csv",
+      "name": "Read Sample CSV",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "parameters": {
+        "filePath": "C:\\Users\\alice\\Documents\\sample.csv"
+      }
+    },
+    {
+      "id": "node-openai",
+      "name": "Summarize Rows",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "credentials": {
+        "openAiApi": {
+          "id": "cred-openai-1",
+          "name": "OpenAI Production Key"
+        }
+      },
+      "parameters": {
+        "endpoint": "={{$env.MY_API_ENDPOINT}}",
+        "model": "gpt-4o-mini"
+      }
+    }
+  ],
+  "connections": {
+    "Read Sample CSV": {
+      "main": [
+        [
+          {
+            "node": "Summarize Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
