@@ -128,6 +128,8 @@ export function inspectWorkflow(workflowJson: unknown): WorkflowInspectionResult
   const seenLocalFiles = new Set<string>();
 
   const nodes = Array.isArray(workflowJson.nodes) ? workflowJson.nodes : [];
+  const fallbackIdByKey = new Map<string, string>();
+  let fallbackCounter = 0;
 
   for (const rawNode of nodes) {
     if (!isRecord(rawNode)) continue;
@@ -143,14 +145,20 @@ export function inspectWorkflow(workflowJson: unknown): WorkflowInspectionResult
     if (isRecord(node.credentials)) {
       for (const [credType, credValue] of Object.entries(node.credentials)) {
         if (!isRecord(credValue)) continue;
-        const id =
-          typeof credValue.id === "string"
-            ? credValue.id
-            : String(credValue.id ?? "");
         const name =
           typeof credValue.name === "string" && credValue.name.trim().length > 0
             ? credValue.name
             : credType;
+        const rawId =
+          credValue.id !== undefined && credValue.id !== null
+            ? String(credValue.id).trim()
+            : "";
+        const fallbackKey = `${credType}::${name}`;
+        let id = rawId;
+        if (!id) {
+          id = fallbackIdByKey.get(fallbackKey) ?? `flow_cred_${fallbackCounter++}`;
+          fallbackIdByKey.set(fallbackKey, id);
+        }
         const key = `${credType}::${id}::${name}`;
         if (!credentialMap.has(key)) {
           credentialMap.set(key, { id, name, type: credType });
@@ -215,4 +223,42 @@ export function inspectWorkflow(workflowJson: unknown): WorkflowInspectionResult
     localFiles,
     warnings: lintPortability(workflowJson),
   };
+}
+
+/**
+ * Purely clones `workflowJson` and ensures every `node.credentials.<type>`
+ * entry has a deterministic non-empty `id` (`flow_cred_<index>` when missing)
+ * matching `inspectWorkflow()` so `credentials.json` always binds cleanly.
+ */
+export function ensureCredentialIds(
+  workflowJson: Record<string, unknown>
+): Record<string, unknown> {
+  const cloned = structuredClone(workflowJson);
+  const nodes = Array.isArray(cloned.nodes) ? cloned.nodes : [];
+  const fallbackIdByKey = new Map<string, string>();
+  let fallbackCounter = 0;
+
+  for (const rawNode of nodes) {
+    if (!isRecord(rawNode) || !isRecord(rawNode.credentials)) continue;
+    for (const [credType, credValue] of Object.entries(rawNode.credentials)) {
+      if (!isRecord(credValue)) continue;
+      const name =
+        typeof credValue.name === "string" && credValue.name.trim().length > 0
+          ? credValue.name
+          : credType;
+      const rawId =
+        credValue.id !== undefined && credValue.id !== null
+          ? String(credValue.id).trim()
+          : "";
+      if (!rawId) {
+        const fallbackKey = `${credType}::${name}`;
+        const assigned =
+          fallbackIdByKey.get(fallbackKey) ?? `flow_cred_${fallbackCounter++}`;
+        fallbackIdByKey.set(fallbackKey, assigned);
+        credValue.id = assigned;
+      }
+    }
+  }
+
+  return cloned;
 }
