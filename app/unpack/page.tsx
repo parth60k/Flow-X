@@ -257,15 +257,30 @@ export default function UnpackPage() {
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
                   Decrypted Credentials
                 </h3>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleCopy("creds", result.credentialsText ?? "")
-                  }
-                  className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-                >
-                  {copiedKey === "creds" ? "Copied" : "Copy credentials.json"}
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopy("creds", result.credentialsText ?? "")
+                    }
+                    className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                  >
+                    {copiedKey === "creds" ? "Copied" : "Copy credentials.json"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerDownload(
+                        result.credentialsText ?? "[]",
+                        "credentials.json",
+                        "application/json"
+                      )
+                    }
+                    className="rounded-lg bg-[var(--ink)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
+                  >
+                    Download credentials.json
+                  </button>
+                </div>
               </div>
               <pre className="font-mono-code max-h-48 overflow-auto rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs text-[var(--ink)]">
                 {result.credentialsText}
