@@ -3,7 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { strToU8 } from "fflate";
 import { upload } from "@vercel/blob/client";
-import { inspectWorkflow } from "@/lib/inspector/parseWorkflow";
+import {
+  ensureCredentialIds,
+  inspectWorkflow,
+} from "@/lib/inspector/parseWorkflow";
+import {
+  buildN8nCredentialsArray,
+  getCredentialFields,
+  parseExportedCredentialsFile,
+  type N8nCredentialRecord,
+} from "@/lib/inspector/credentials";
 import { rewriteWorkflowPaths } from "@/lib/inspector/rewritePaths";
 import { packAndEncrypt } from "@/lib/vault/encrypt";
 import { sanitizeFileName, sha256Hex } from "@/lib/vault/encoding";
@@ -36,11 +45,24 @@ export default function PackPage() {
   const [parseError, setParseError] = useState<string | null>(null);
 
   // Step 2: Editable metadata & secrets (kept in memory only)
-  const [n8nVersion, setN8nVersion] = useState("1.80.0");
-  const [nodeVersion, setNodeVersion] = useState("20.18.0");
-  const [credentialValues, setCredentialValues] = useState<
+  const [n8nVersion, setN8nVersion] = useState("latest");
+  const [nodeVersion, setNodeVersion] = useState("24.24.0");
+  const [credentialFields, setCredentialFields] = useState<
+    Record<string, Record<string, string>>
+  >({});
+  const [credentialRawMode, setCredentialRawMode] = useState<
+    Record<string, boolean>
+  >({});
+  const [credentialRawJson, setCredentialRawJson] = useState<
     Record<string, string>
   >({});
+  const [importedCredentials, setImportedCredentials] = useState<
+    N8nCredentialRecord[]
+  >([]);
+  const [credsImportMatchCount, setCredsImportMatchCount] = useState<
+    number | null
+  >(null);
+  const [credsImportError, setCredsImportError] = useState<string | null>(null);
   const [envValues, setEnvValues] = useState<Record<string, string>>({});
   const [communityVersions, setCommunityVersions] = useState<
     Record<string, string>
@@ -85,7 +107,7 @@ export default function PackPage() {
       setSourceFilename(filename);
       setWorkflowJson(record);
       setInspection(result);
-      setN8nVersion(result.n8nVersionHint ?? "1.80.0");
+      setN8nVersion(result.n8nVersionHint ?? "latest");
 
       const nextEnv: Record<string, string> = {};
       result.envVars.forEach((key) => {
@@ -93,11 +115,26 @@ export default function PackPage() {
       });
       setEnvValues(nextEnv);
 
-      const nextCreds: Record<string, string> = {};
+      const nextCredFields: Record<string, Record<string, string>> = {};
+      const nextRawMode: Record<string, boolean> = {};
+      const nextRawJson: Record<string, string> = {};
       result.credentials.forEach((c) => {
-        nextCreds[`${c.type}::${c.id}`] = "";
+        const specs = getCredentialFields(c.type);
+        const initial: Record<string, string> = {};
+        specs.forEach((s) => {
+          initial[s.key] =
+            s.defaultValue !== undefined ? String(s.defaultValue) : "";
+        });
+        nextCredFields[c.id] = initial;
+        nextRawMode[c.id] = false;
+        nextRawJson[c.id] = "{}";
       });
-      setCredentialValues(nextCreds);
+      setCredentialFields(nextCredFields);
+      setCredentialRawMode(nextRawMode);
+      setCredentialRawJson(nextRawJson);
+      setImportedCredentials([]);
+      setCredsImportMatchCount(null);
+      setCredsImportError(null);
 
       const nextPkgs: Record<string, string> = {};
       result.communityNodes.forEach((node) => {
@@ -184,40 +221,90 @@ export default function PackPage() {
         });
       }
 
-      // Rewrite hardcoded paths without mutating original object
-      const rewrittenWorkflow = rewriteWorkflowPaths(workflowJson, fileMap);
-      const safeWfName = sanitizeFileName(inspection.workflowName);
-      archiveFiles[`workflows/${safeWfName}.json`] = strToU8(
-        JSON.stringify(rewrittenWorkflow, null, 2)
+      // Rewrite hardcoded paths and ensure deterministic credential IDs.
+      // n8n CLI `import:workflow` requires a JSON array `[workflow]` where
+      // every entry has non-null `active`, `nodes`, `connections`, `settings`.
+      const normalizeWorkflowForImport = (wf: unknown): unknown => {
+        const list = Array.isArray(wf) ? wf : [wf];
+        return list.map((item) => {
+          if (typeof item !== "object" || item === null) return item;
+          const rec = item as Record<string, unknown>;
+          return {
+            ...rec,
+            name:
+              typeof rec.name === "string" && rec.name.trim().length > 0
+                ? rec.name
+                : inspection.workflowName,
+            active: typeof rec.active === "boolean" ? rec.active : false,
+            nodes: Array.isArray(rec.nodes) ? rec.nodes : [],
+            connections:
+              typeof rec.connections === "object" && rec.connections !== null
+                ? rec.connections
+                : {},
+            settings:
+              typeof rec.settings === "object" && rec.settings !== null
+                ? rec.settings
+                : {},
+          };
+        });
+      };
+      const rewrittenWorkflow = ensureCredentialIds(
+        rewriteWorkflowPaths(workflowJson, fileMap)
+      );
+      archiveFiles["workflows/main.json"] = strToU8(
+        JSON.stringify(normalizeWorkflowForImport(rewrittenWorkflow), null, 2)
       );
 
       // Attach any uploaded sub-workflows
       for (const [subId, subFile] of Object.entries(subWorkflowFiles)) {
         const safeSubName = sanitizeFileName(subId);
-        archiveFiles[`workflows/sub_${safeSubName}.json`] = strToU8(
-          subFile.content
-        );
+        let subContent = subFile.content;
+        try {
+          const parsedSub = JSON.parse(subFile.content) as unknown;
+          subContent = JSON.stringify(
+            normalizeWorkflowForImport(parsedSub),
+            null,
+            2
+          );
+        } catch {
+          // Leave raw content untouched if not parseable JSON
+        }
+        archiveFiles[`workflows/sub_${safeSubName}.json`] = strToU8(subContent);
       }
 
-      // Package credentials.json (encrypted inside container only)
-      const credentialsPayload = inspection.credentials.map((cred) => {
-        const raw = credentialValues[`${cred.type}::${cred.id}`] ?? "";
-        let parsedData: unknown = { value: raw };
-        if (raw.trim().startsWith("{")) {
-          try {
-            parsedData = JSON.parse(raw);
-          } catch {
-            parsedData = { value: raw };
+      // Build schema-validated n8n credentials.json import array
+      if (inspection.credentials.length > 0) {
+        const manualInputs: Record<string, Record<string, unknown>> = {};
+        for (const cred of inspection.credentials) {
+          if (credentialRawMode[cred.id]) {
+            const raw = credentialRawJson[cred.id] ?? "";
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(raw);
+            } catch {
+              throw new Error(
+                `Invalid Raw JSON for credential "${cred.name}" (${cred.type}).`
+              );
+            }
+            if (
+              typeof parsed !== "object" ||
+              parsed === null ||
+              Array.isArray(parsed)
+            ) {
+              throw new Error(
+                `Raw JSON for credential "${cred.name}" must be a JSON object.`
+              );
+            }
+            manualInputs[cred.id] = parsed as Record<string, unknown>;
+          } else {
+            manualInputs[cred.id] = { ...(credentialFields[cred.id] ?? {}) };
           }
         }
-        return {
-          id: cred.id,
-          name: cred.name,
-          type: cred.type,
-          data: parsedData,
-        };
-      });
-      if (credentialsPayload.length > 0) {
+        const credentialsPayload = buildN8nCredentialsArray(
+          inspection.credentials,
+          manualInputs,
+          importedCredentials
+        );
         archiveFiles["credentials.json"] = strToU8(
           JSON.stringify(credentialsPayload, null, 2)
         );
@@ -236,8 +323,8 @@ export default function PackPage() {
         schemaVersion: 1,
         createdAt: new Date().toISOString(),
         workflowName: inspection.workflowName,
-        n8nVersion: n8nVersion.trim() || "1.80.0",
-        nodeVersion: nodeVersion.trim() || "20.18.0",
+        n8nVersion: n8nVersion.trim() || "latest",
+        nodeVersion: nodeVersion.trim() || "24.24.0",
         communityPackages: { ...communityVersions },
         envKeys: inspection.envVars,
         files: manifestFiles,
@@ -436,7 +523,7 @@ export default function PackPage() {
               </h2>
               <p className="font-mono-code text-xs text-[var(--ink-muted)]">
                 {sourceFilename} · n8n hint:{" "}
-                {inspection.n8nVersionHint ?? "not detected (default 1.80.0)"}
+                {inspection.n8nVersionHint ?? "not detected (default latest)"}
               </p>
             </div>
             <button
@@ -574,9 +661,14 @@ export default function PackPage() {
               <input
                 type="text"
                 value={n8nVersion}
+                placeholder="latest"
                 onChange={(e) => setN8nVersion(e.target.value)}
                 className="font-mono-code w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
+              <span className="block text-[11px] text-[var(--ink-muted)]">
+                Use &quot;latest&quot; unless your workflow requires a specific
+                older n8n version.
+              </span>
             </label>
             <label className="block space-y-1">
               <span className="text-xs font-medium text-[var(--ink-muted)]">
@@ -592,31 +684,258 @@ export default function PackPage() {
           </div>
 
           {inspection.credentials.length > 0 && (
-            <div className="space-y-3">
-              <h3 className="text-sm font-semibold text-[var(--ink)]">
-                Credentials (encrypted in browser only)
-              </h3>
-              {inspection.credentials.map((cred) => {
-                const key = `${cred.type}::${cred.id}`;
-                return (
-                  <label key={key} className="block space-y-1">
-                    <span className="text-xs text-[var(--ink-muted)]">
-                      <strong className="text-[var(--ink)]">{cred.name}</strong>{" "}
-                      ({cred.type}) — paste JSON object or API key
-                    </span>
-                    <input
-                      type="password"
-                      value={credentialValues[key] ?? ""}
-                      onChange={(e) =>
-                        setCredentialValues((prev) => ({
-                          ...prev,
-                          [key]: e.target.value,
-                        }))
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[var(--ink)]">
+                  Credentials (encrypted in browser only)
+                </h3>
+                {credsImportMatchCount !== null && (
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                    Matched {credsImportMatchCount}/
+                    {inspection.credentials.length} credentials
+                  </span>
+                )}
+              </div>
+
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files[0];
+                  if (!f) return;
+                  setCredsImportError(null);
+                  try {
+                    const text = await f.text();
+                    const parsed = parseExportedCredentialsFile(
+                      JSON.parse(text)
+                    );
+                    setImportedCredentials(parsed);
+                    let matched = 0;
+                    const nextFields = { ...credentialFields };
+                    const nextRaw = { ...credentialRawJson };
+                    for (const cred of inspection.credentials) {
+                      const hit =
+                        parsed.find((p) => p.id === cred.id) ??
+                        parsed.find(
+                          (p) => p.type === cred.type && p.name === cred.name
+                        );
+                      if (hit) {
+                        matched++;
+                        nextRaw[cred.id] = JSON.stringify(hit.data, null, 2);
+                        const fieldMap: Record<string, string> = {};
+                        for (const spec of getCredentialFields(cred.type)) {
+                          const val = hit.data[spec.key];
+                          fieldMap[spec.key] =
+                            typeof val === "string"
+                              ? val
+                              : val !== undefined
+                                ? String(val)
+                                : "";
+                        }
+                        nextFields[cred.id] = fieldMap;
                       }
-                      placeholder='e.g. {"apiKey":"..."} or raw secret'
-                      className="font-mono-code w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
-                    />
-                  </label>
+                    }
+                    setCredentialFields(nextFields);
+                    setCredentialRawJson(nextRaw);
+                    setCredsImportMatchCount(matched);
+                  } catch (err) {
+                    setCredsImportError(
+                      err instanceof Error
+                        ? err.message
+                        : "Failed to parse credentials.json."
+                    );
+                  }
+                }}
+                className="flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[var(--border)] bg-[var(--bg)] px-4 py-3 text-xs hover:border-[var(--accent)]"
+              >
+                <span className="text-[var(--ink-muted)]">
+                  <strong className="text-[var(--ink)]">
+                    Drop n8n credentials.json (auto-fill)
+                  </strong>{" "}
+                  — from{" "}
+                  <code className="font-mono-code">
+                    n8n export:credentials --decrypted
+                  </code>
+                </span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className="text-xs"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setCredsImportError(null);
+                    try {
+                      const text = await f.text();
+                      const parsed = parseExportedCredentialsFile(
+                        JSON.parse(text)
+                      );
+                      setImportedCredentials(parsed);
+                      let matched = 0;
+                      const nextFields = { ...credentialFields };
+                      const nextRaw = { ...credentialRawJson };
+                      for (const cred of inspection.credentials) {
+                        const hit =
+                          parsed.find((p) => p.id === cred.id) ??
+                          parsed.find(
+                            (p) => p.type === cred.type && p.name === cred.name
+                          );
+                        if (hit) {
+                          matched++;
+                          nextRaw[cred.id] = JSON.stringify(hit.data, null, 2);
+                          const fieldMap: Record<string, string> = {};
+                          for (const spec of getCredentialFields(cred.type)) {
+                            const val = hit.data[spec.key];
+                            fieldMap[spec.key] =
+                              typeof val === "string"
+                                ? val
+                                : val !== undefined
+                                  ? String(val)
+                                  : "";
+                          }
+                          nextFields[cred.id] = fieldMap;
+                        }
+                      }
+                      setCredentialFields(nextFields);
+                      setCredentialRawJson(nextRaw);
+                      setCredsImportMatchCount(matched);
+                    } catch (err) {
+                      setCredsImportError(
+                        err instanceof Error
+                          ? err.message
+                          : "Failed to parse credentials.json."
+                      );
+                    }
+                  }}
+                />
+              </label>
+
+              {credsImportError && (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-[var(--danger)]">
+                  {credsImportError}
+                </p>
+              )}
+
+              {inspection.credentials.map((cred) => {
+                const specs = getCredentialFields(cred.type);
+                const isRaw = Boolean(credentialRawMode[cred.id]);
+                const values = credentialFields[cred.id] ?? {};
+                return (
+                  <div
+                    key={`${cred.type}::${cred.id}`}
+                    className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs">
+                        <strong className="text-[var(--ink)]">
+                          {cred.name}
+                        </strong>{" "}
+                        <span className="font-mono-code text-[var(--ink-muted)]">
+                          ({cred.type} · id: {cred.id})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCredentialRawMode((prev) => ({
+                            ...prev,
+                            [cred.id]: !prev[cred.id],
+                          }))
+                        }
+                        className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                      >
+                        {isRaw ? "Form Fields" : "Raw JSON"}
+                      </button>
+                    </div>
+
+                    {isRaw ? (
+                      <textarea
+                        rows={4}
+                        value={credentialRawJson[cred.id] ?? "{}"}
+                        onChange={(e) =>
+                          setCredentialRawJson((prev) => ({
+                            ...prev,
+                            [cred.id]: e.target.value,
+                          }))
+                        }
+                        placeholder='{"apiKey": "sk-..."}'
+                        className="font-mono-code w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                      />
+                    ) : (
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {specs.map((spec) => {
+                          const inputType =
+                            spec.type ?? (spec.secret ? "password" : "text");
+                          const rawVal =
+                            values[spec.key] ??
+                            (spec.defaultValue !== undefined
+                              ? String(spec.defaultValue)
+                              : "");
+
+                          if (inputType === "boolean") {
+                            const checked =
+                              rawVal.trim().toLowerCase() === "true" ||
+                              rawVal.trim() === "1";
+                            return (
+                              <label
+                                key={spec.key}
+                                className="flex items-center gap-2 self-end rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setCredentialFields((prev) => ({
+                                      ...prev,
+                                      [cred.id]: {
+                                        ...(prev[cred.id] ?? {}),
+                                        [spec.key]: e.target.checked
+                                          ? "true"
+                                          : "false",
+                                      },
+                                    }))
+                                  }
+                                  className="h-3.5 w-3.5 accent-[var(--accent)]"
+                                />
+                                <span className="font-medium text-[var(--ink)]">
+                                  {spec.label}{" "}
+                                  <code className="font-mono-code text-[10px] text-[var(--ink-muted)]">
+                                    ({spec.key})
+                                  </code>
+                                </span>
+                              </label>
+                            );
+                          }
+
+                          return (
+                            <label key={spec.key} className="block space-y-1">
+                              <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                                {spec.label}{" "}
+                                <code className="font-mono-code text-[10px]">
+                                  ({spec.key})
+                                </code>
+                              </span>
+                              <input
+                                type={inputType}
+                                value={rawVal}
+                                onChange={(e) =>
+                                  setCredentialFields((prev) => ({
+                                    ...prev,
+                                    [cred.id]: {
+                                      ...(prev[cred.id] ?? {}),
+                                      [spec.key]: e.target.value,
+                                    },
+                                  }))
+                                }
+                                placeholder={spec.placeholder ?? ""}
+                                className="font-mono-code w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
