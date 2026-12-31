@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { strToU8 } from "fflate";
@@ -44,17 +52,33 @@ function extractMacLinuxDecryptor(content: string): string {
   return content.slice(start + marker.length, end);
 }
 
+function extractBatBlock(
+  content: string,
+  beginMarker: string,
+  endMarker: string
+): Uint8Array {
+  const start = content.lastIndexOf(beginMarker);
+  expect(start, `Missing marker ${beginMarker}`).toBeGreaterThan(-1);
+  const afterStart = start + beginMarker.length;
+  const end = content.indexOf(endMarker, afterStart);
+  expect(end, `Missing marker ${endMarker}`).toBeGreaterThan(afterStart);
+  return base64ToUint8(content.slice(afterStart, end));
+}
+
 function extractWindowsPayload(content: string): Uint8Array {
-  const marker = "\r\n__FLOW_PAYLOAD__\r\n";
-  const idx = content.lastIndexOf(marker);
-  expect(idx).toBeGreaterThan(-1);
-  return base64ToUint8(content.slice(idx + marker.length).trim());
+  return extractBatBlock(content, "::FLOW_PAY_BEGIN", "::FLOW_PAY_END");
 }
 
 function extractWindowsDecryptor(content: string): string {
-  const match = content.match(/set "FLOW_DECRYPTOR_B64=([A-Za-z0-9+/=]+)"/);
-  expect(match, "FLOW_DECRYPTOR_B64 variable must be present").not.toBeNull();
-  return Buffer.from(match![1], "base64").toString("utf8");
+  return Buffer.from(
+    extractBatBlock(content, "::FLOW_DEC_BEGIN", "::FLOW_DEC_END")
+  ).toString("utf8");
+}
+
+function extractWindowsPs1(content: string): string {
+  return Buffer.from(
+    extractBatBlock(content, "::FLOW_PS1_BEGIN", "::FLOW_PS1_END")
+  ).toString("utf8");
 }
 
 function runEmbeddedDecryptor(params: {
@@ -94,15 +118,31 @@ describe("OS bootstrapper script generators", () => {
     const { filename, content } = generateMacLinuxScript({
       workflowName: "My Workflow",
       flowBytes: fakeFlowBytes,
-      n8nVersion: "1.80.0",
-      nodeVersion: "20.18.0",
     });
 
     expect(filename).toBe("My_Workflow.flow.command");
     expect(content.startsWith("#!/usr/bin/env bash\n")).toBe(true);
+    expect(content).toContain('FLOW_DEFAULT_N8N_VERSION="latest"');
+    expect(content).toContain('FLOW_DEFAULT_NODE_VERSION="24.24.0"');
     expect(content).toContain('FLOW_LIB_DIR="${FLOW_ROOT}/lib"');
     expect(content).toContain("hash-wasm@4 fflate@0.8");
     expect(content).toContain("createDecipheriv");
+    expect(content).toContain("FLOW_HOME");
+    expect(content).toContain("n8n-versions");
+    expect(content).toContain("npm_config_cache");
+    expect(content).toContain("Insufficient disk space");
+    expect(content).toContain("tail -n 30");
+    expect(content).toContain("-ge 24");
+    expect(content).toContain("/healthz");
+    expect(content).toContain("/workflow/");
+    expect(content).toContain('export PATH="${NODE_DIR}:${PATH}"');
+    expect(content).toContain("encryption.key");
+    expect(content.indexOf("encryption.key")).toBeLessThan(
+      content.indexOf("import:credentials")
+    );
+    expect(content.indexOf("import:credentials")).toBeLessThan(
+      content.indexOf("import:workflow")
+    );
     expect(extractMacLinuxPayload(content)).toEqual(fakeFlowBytes);
 
     const bashBin = findBash();
@@ -121,7 +161,7 @@ describe("OS bootstrapper script generators", () => {
     }
   });
 
-  it("generates a Windows .bat script with .flow\\lib caching and embedded decryptor", () => {
+  it("generates a clean two-stage Windows .bat script with .flow\\lib caching and embedded PS1", () => {
     const { filename, content } = generateWindowsScript({
       workflowName: "My Workflow",
       flowBytes: fakeFlowBytes,
@@ -129,8 +169,35 @@ describe("OS bootstrapper script generators", () => {
 
     expect(filename).toBe("My_Workflow.flow.bat");
     expect(content.startsWith("@echo off\r\n")).toBe(true);
-    expect(content).toContain("hash-wasm@4 fflate@0.8");
-    expect(content).toContain("FLOW_DECRYPTOR_B64");
+    expect(content).toContain('if not "%FLOW_EXIT%"=="0"');
+    expect(content).toContain("pause");
+
+    for (const line of content.split("\r\n")) {
+      expect(line.length).toBeLessThan(500);
+    }
+
+    const ps1 = extractWindowsPs1(content);
+    expect(ps1).toContain("$DefaultN8nVersion = 'latest'");
+    expect(ps1).toContain("$DefaultNodeVersion = '24.24.0'");
+    expect(ps1).toContain("'hash-wasm@4'");
+    expect(ps1).toContain("'fflate@0.8'");
+    expect(ps1).toContain("FLOW_HOME");
+    expect(ps1).toContain("D:\\.flow");
+    expect(ps1).toContain("n8n-versions");
+    expect(ps1).toContain("npm_config_cache");
+    expect(ps1).toContain("Insufficient disk space");
+    expect(ps1).toContain("Tail 30");
+    expect(ps1).toContain("-ge 24");
+    expect(ps1).toContain("/healthz");
+    expect(ps1).toContain("/workflow/");
+    expect(ps1).toContain("$env:PATH = $nodeDir + ';' + $env:PATH");
+    expect(ps1).toContain("encryption.key");
+    expect(ps1.indexOf("encryption.key")).toBeLessThan(
+      ps1.indexOf("import:credentials")
+    );
+    expect(ps1.indexOf("import:credentials")).toBeLessThan(
+      ps1.indexOf("import:workflow")
+    );
     expect(extractWindowsPayload(content)).toEqual(fakeFlowBytes);
   });
 
@@ -140,8 +207,8 @@ describe("OS bootstrapper script generators", () => {
         schemaVersion: 1,
         createdAt: "2026-12-30T00:00:00.000Z",
         workflowName: "Exec Test Flow",
-        n8nVersion: "1.80.0",
-        nodeVersion: "20.18.0",
+        n8nVersion: "latest",
+        nodeVersion: "24.24.0",
         communityPackages: { "n8n-nodes-example": "1.2.3" },
         envKeys: ["API_KEY"],
         files: [],
@@ -155,7 +222,12 @@ describe("OS bootstrapper script generators", () => {
       nodes: [{ id: "1", name: "Start", type: "n8n-nodes-base.start" }],
     });
     const credentialsJson = JSON.stringify([
-      { id: "c1", name: "Demo Cred", type: "httpHeaderAuth", data: { key: "secret" } },
+      {
+        id: "c1",
+        name: "Demo Cred",
+        type: "httpHeaderAuth",
+        data: { name: "X-Key", value: "secret" },
+      },
     ]);
 
     const flowBytes = await packAndEncrypt(
@@ -190,14 +262,15 @@ describe("OS bootstrapper script generators", () => {
     ];
 
     for (const target of targets) {
-      // Valid password must exit 0 and unpack exact file contents
       const okRun = runEmbeddedDecryptor({
         decryptorSource: target.decryptorSource,
         flowBytes: target.payload,
         password: "test-pass-123",
       });
       try {
-        expect(okRun.proc.status, `${target.label}: ${okRun.proc.stderr}`).toBe(0);
+        expect(okRun.proc.status, `${target.label}: ${okRun.proc.stderr}`).toBe(
+          0
+        );
         const unpacked = path.join(okRun.workDir, "unpacked");
         expect(
           readFileSync(path.join(unpacked, "manifest.json"), "utf8")
@@ -212,7 +285,6 @@ describe("OS bootstrapper script generators", () => {
         rmSync(okRun.workDir, { recursive: true, force: true });
       }
 
-      // Wrong password must exit non-zero
       const badRun = runEmbeddedDecryptor({
         decryptorSource: target.decryptorSource,
         flowBytes: target.payload,
@@ -256,8 +328,8 @@ describe("OS bootstrapper script generators", () => {
       schemaVersion: 1,
       createdAt: "2026-12-30T00:00:00.000Z",
       workflowName: inspection.workflowName,
-      n8nVersion: "1.80.0",
-      nodeVersion: "20.18.0",
+      n8nVersion: "latest",
+      nodeVersion: "24.24.0",
       communityPackages: {},
       envKeys: inspection.envVars,
       files: [
@@ -297,16 +369,13 @@ describe("OS bootstrapper script generators", () => {
       flowBytes,
     });
 
-    // Windows batch safety invariants
     expect(win.filename).toBe("sample-test.flow.bat");
     expect(win.content).not.toContain("EnableDelayedExpansion");
     expect(win.content).toMatch(/^@echo off\r\n/);
-    // Ensure every single line stays within CMD's 8191-character limit
     for (const line of win.content.split("\r\n")) {
-      expect(line.length).toBeLessThan(8191);
+      expect(line.length).toBeLessThan(500);
     }
 
-    // Verify real execution of extracted decryptor with special-char password
     const { workDir, proc } = runEmbeddedDecryptor({
       decryptorSource: extractWindowsDecryptor(win.content),
       flowBytes: extractWindowsPayload(win.content),
@@ -336,4 +405,90 @@ describe("OS bootstrapper script generators", () => {
       rmSync(workDir, { recursive: true, force: true });
     }
   }, 30000);
+
+  it.skipIf(process.platform !== "win32")(
+    "executes generated .bat via real cmd.exe without parser errors and cleans up temp .ps1",
+    async () => {
+      const flowBytes = await packAndEncrypt(
+        {
+          "manifest.json": strToU8(
+            JSON.stringify({
+              schemaVersion: 1,
+              createdAt: "2026-12-31T00:00:00.000Z",
+              workflowName: "CMD Smoke",
+              n8nVersion: "latest",
+              nodeVersion: "24.24.0",
+              communityPackages: {},
+              envKeys: [],
+              files: [],
+              warnings: [],
+            })
+          ),
+        },
+        "right-pass-123"
+      );
+
+      const win = generateWindowsScript({
+        workflowName: "cmd-smoke",
+        flowBytes,
+      });
+
+      const workDir = mkdtempSync(path.join(tmpdir(), "flow-cmd-smoke-"));
+      const tempDir = path.join(workDir, "tmp");
+      const fakeProfile = path.join(workDir, "profile");
+      const libDir = path.join(fakeProfile, ".flow", "lib");
+      mkdirSync(tempDir, { recursive: true });
+      mkdirSync(libDir, { recursive: true });
+      // Copy only hash-wasm and fflate to simulate cached %USERPROFILE%\.flow\lib offline
+      const fakeNm = path.join(libDir, "node_modules");
+      mkdirSync(fakeNm, { recursive: true });
+      cpSync(
+        path.join(process.cwd(), "node_modules", "hash-wasm"),
+        path.join(fakeNm, "hash-wasm"),
+        { recursive: true }
+      );
+      cpSync(
+        path.join(process.cwd(), "node_modules", "fflate"),
+        path.join(fakeNm, "fflate"),
+        { recursive: true }
+      );
+
+      const batPath = path.join(workDir, win.filename);
+      writeFileSync(batPath, win.content, "utf8");
+
+      try {
+        const proc = spawnSync("cmd.exe", ["/c", batPath], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            USERPROFILE: fakeProfile,
+            TEMP: tempDir,
+            TMP: tempDir,
+            FLOW_NO_PAUSE: "1",
+            FLOW_PASSWORD: "wrong-pass",
+            FLOW_SKIP_PORT_CHECK: "1",
+          },
+        });
+
+        const combinedOutput = `${proc.stdout ?? ""}\n${proc.stderr ?? ""}`;
+        expect(combinedOutput).not.toContain("ParserError");
+        expect(proc.status).not.toBe(0);
+        expect(proc.status).not.toBe(123);
+        // On Node >= 24 it reaches decryptor ("Incorrect password"); on older Node it enforces Node 24 LTS download.
+        const isExpectedOutcome =
+          combinedOutput.includes("Incorrect password") ||
+          combinedOutput.includes("Downloading standalone Node.js v24.24.0 LTS");
+        expect(isExpectedOutcome, combinedOutput).toBe(true);
+
+        // Confirm temp .ps1 launcher was cleaned up
+        const leftoverPs1 = readdirSync(tempDir).filter((f) =>
+          f.endsWith(".ps1")
+        );
+        expect(leftoverPs1).toEqual([]);
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    },
+    30000
+  );
 });
