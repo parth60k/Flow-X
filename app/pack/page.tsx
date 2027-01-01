@@ -475,7 +475,7 @@ export default function PackPage() {
               onClick={() => setStep(item.num)}
               className={`rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors ${
                 isCurrent
-                  ? "border-[var(--ink)] bg-[var(--ink)] text-white"
+                  ? "border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent-secondary)]"
                   : isUnlocked
                     ? "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                     : "cursor-not-allowed border-[var(--border)] bg-[var(--surface-muted)]/60 text-[var(--ink-muted)]/60"
@@ -488,7 +488,7 @@ export default function PackPage() {
       </div>
 
       {parseError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-[var(--danger)]">
+        <div className="rounded-xl border border-[var(--danger)]/50 bg-[#200c10] px-4 py-3 text-sm text-[var(--danger)]">
           {parseError}
         </div>
       )}
@@ -506,7 +506,7 @@ export default function PackPage() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="mt-4 rounded-xl bg-[var(--ink)] px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+            className="flow-btn-primary mt-4 rounded-xl px-4 py-2 text-sm font-semibold"
           >
             Select .json File
           </button>
@@ -529,7 +529,7 @@ export default function PackPage() {
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="rounded-xl bg-[var(--ink)] px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+              className="flow-btn-primary rounded-xl px-4 py-2 text-sm font-semibold"
             >
               Configure Secrets &amp; Assets →
             </button>
@@ -574,10 +574,10 @@ export default function PackPage() {
               inspection.warnings.map((w, idx) => (
                 <div
                   key={`${w.code}-${idx}`}
-                  className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-sm"
+                  className="rounded-xl border border-[var(--warn)]/40 bg-[#1c150a] px-3.5 py-2.5 text-sm"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="font-mono-code rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-[var(--warn)]">
+                    <span className="font-mono-code rounded bg-[var(--warn)]/20 px-1.5 py-0.5 text-[11px] font-semibold text-[var(--warn)]">
                       {w.code}
                     </span>
                     <span className="font-medium text-[var(--ink)]">
@@ -639,7 +639,7 @@ export default function PackPage() {
                 {inspection.communityNodes.map((n) => (
                   <span
                     key={n.nodeType}
-                    className="font-mono-code rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] text-[var(--accent)]"
+                    className="font-mono-code rounded-md border border-[var(--accent)]/35 bg-[var(--accent)]/12 px-2 py-0.5 text-[11px] text-[var(--accent-secondary)]"
                   >
                     {n.packageName}
                   </span>
@@ -690,7 +690,7 @@ export default function PackPage() {
                   Credentials (encrypted in browser only)
                 </h3>
                 {credsImportMatchCount !== null && (
-                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                  <span className="rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/12 px-2.5 py-0.5 text-xs font-medium text-[var(--accent-secondary)]">
                     Matched {credsImportMatchCount}/
                     {inspection.credentials.length} credentials
                   </span>
@@ -811,7 +811,7 @@ export default function PackPage() {
               </label>
 
               {credsImportError && (
-                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-[var(--danger)]">
+                <p className="rounded-lg border border-[var(--danger)]/50 bg-[#200c10] px-3 py-2 text-xs text-[var(--danger)]">
                   {credsImportError}
                 </p>
               )}
@@ -1087,7 +1087,7 @@ export default function PackPage() {
             <button
               type="button"
               onClick={() => setStep(3)}
-              className="rounded-xl bg-[var(--ink)] px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+              className="flow-btn-primary rounded-xl px-4 py-2 text-sm font-semibold"
             >
               Continue to Seal Vault →
             </button>
@@ -1137,7 +1137,7 @@ export default function PackPage() {
           </div>
 
           {sealError && (
-            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-[var(--danger)]">
+            <p className="rounded-lg border border-[var(--danger)]/50 bg-[#200c10] px-3 py-2 text-sm text-[var(--danger)]">
               {sealError}
             </p>
           )}
@@ -1185,22 +1185,22 @@ export default function PackPage() {
             <button
               type="button"
               onClick={handleDownloadMacLinux}
-              className="rounded-xl bg-[var(--ink)] px-4 py-3 text-left text-white transition-opacity hover:opacity-90"
+              className="flow-btn-primary rounded-xl px-4 py-3 text-left"
             >
               <span className="block text-sm font-semibold">
                 Download .command
               </span>
-              <span className="mt-0.5 block text-xs text-white/75">
+              <span className="mt-0.5 block text-xs opacity-80">
                 macOS / Linux one-click installer
               </span>
             </button>
             <button
               type="button"
               onClick={handleDownloadWindows}
-              className="rounded-xl bg-[var(--ink)] px-4 py-3 text-left text-white transition-opacity hover:opacity-90"
+              className="flow-btn-primary rounded-xl px-4 py-3 text-left"
             >
               <span className="block text-sm font-semibold">Download .bat</span>
-              <span className="mt-0.5 block text-xs text-white/75">
+              <span className="mt-0.5 block text-xs opacity-80">
                 Windows one-click installer
               </span>
             </button>
@@ -1241,17 +1241,17 @@ export default function PackPage() {
             </div>
 
             {shareUrl && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 bg-teal-50 p-2.5">
+              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--accent)]/40 bg-[#0b1f17] p-2.5">
                 <a
                   href={shareUrl}
-                  className="font-mono-code min-w-0 flex-1 truncate text-xs text-[var(--accent)] underline"
+                  className="font-mono-code min-w-0 flex-1 truncate text-xs text-[var(--accent-secondary)] underline"
                 >
                   {shareUrl}
                 </a>
                 <button
                   type="button"
                   onClick={() => navigator.clipboard.writeText(shareUrl)}
-                  className="rounded bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white"
+                  className="flow-btn-primary rounded-lg px-2.5 py-1 text-xs font-semibold"
                 >
                   Copy
                 </button>
@@ -1259,7 +1259,7 @@ export default function PackPage() {
             )}
 
             {uploadError && (
-              <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-[var(--warn)]">
+              <p className="mt-3 rounded-lg border border-[var(--warn)]/45 bg-[#1c150a] px-3 py-2 text-xs text-[var(--warn)]">
                 {uploadError}
               </p>
             )}

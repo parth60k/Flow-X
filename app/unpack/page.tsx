@@ -154,7 +154,7 @@ export default function UnpackPage() {
             type="button"
             disabled={decrypting || !file || !password}
             onClick={() => void handleDecrypt()}
-            className="rounded-xl bg-[var(--ink)] px-5 py-2 text-sm font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flow-btn-primary rounded-xl px-5 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           >
             {decrypting ? "Decrypting..." : "Decrypt & Verify"}
           </button>
@@ -163,7 +163,7 @@ export default function UnpackPage() {
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-[var(--danger)]"
+            className="rounded-xl border border-[var(--danger)]/50 bg-[#200c10] px-4 py-3 text-sm font-medium text-[var(--danger)]"
           >
             {error}
           </div>
@@ -199,7 +199,7 @@ export default function UnpackPage() {
               {result.manifest.warnings.map((w, idx) => (
                 <div
                   key={`${w.code}-${idx}`}
-                  className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs"
+                  className="rounded-xl border border-[var(--warn)]/40 bg-[#1c150a] px-3.5 py-2.5 text-xs"
                 >
                   <span className="font-mono-code font-semibold text-[var(--warn)]">
                     [{w.code}]
@@ -241,7 +241,7 @@ export default function UnpackPage() {
                           "application/json"
                         )
                       }
-                      className="rounded-lg bg-[var(--ink)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
+                      className="flow-btn-primary rounded-lg px-2.5 py-1 text-xs font-semibold"
                     >
                       Download JSON
                     </button>
@@ -276,7 +276,7 @@ export default function UnpackPage() {
                         "application/json"
                       )
                     }
-                    className="rounded-lg bg-[var(--ink)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
+                    className="ll-btn-mint rounded-sm px-2.5 py-1 text-xs font-semibold"
                   >
                     Download credentials.json
                   </button>

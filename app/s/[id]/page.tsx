@@ -143,7 +143,7 @@ export default function SharePage({
         )}
 
         {metaError && (
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-[var(--warn)]">
+          <div className="mt-4 rounded-xl border border-[var(--warn)]/45 bg-[#1c150a] px-4 py-3 text-xs text-[var(--warn)]">
             {metaError}
           </div>
         )}
@@ -153,12 +153,12 @@ export default function SharePage({
             type="button"
             disabled={!meta || loadingTarget !== null}
             onClick={() => void handleDownload("mac")}
-            className="rounded-xl bg-[var(--ink)] px-4 py-3 text-left text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flow-btn-primary rounded-xl px-4 py-3 text-left disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span className="block text-sm font-semibold">
               {loadingTarget === "mac" ? "Preparing..." : "Download .command"}
             </span>
-            <span className="mt-0.5 block text-xs text-white/75">
+            <span className="mt-0.5 block text-xs opacity-80">
               macOS / Linux installer
             </span>
           </button>
@@ -167,12 +167,12 @@ export default function SharePage({
             type="button"
             disabled={!meta || loadingTarget !== null}
             onClick={() => void handleDownload("win")}
-            className="rounded-xl bg-[var(--ink)] px-4 py-3 text-left text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flow-btn-primary rounded-xl px-4 py-3 text-left disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span className="block text-sm font-semibold">
               {loadingTarget === "win" ? "Preparing..." : "Download .bat"}
             </span>
-            <span className="mt-0.5 block text-xs text-white/75">
+            <span className="mt-0.5 block text-xs opacity-80">
               Windows installer
             </span>
           </button>
@@ -193,7 +193,7 @@ export default function SharePage({
         </div>
 
         {downloadError && (
-          <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-[var(--danger)]">
+          <p className="mt-4 rounded-xl border border-[var(--danger)]/50 bg-[#200c10] px-4 py-3 text-sm text-[var(--danger)]">
             {downloadError}
           </p>
         )}
